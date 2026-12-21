@@ -26,7 +26,7 @@ jobs:
         env:
           LOCALSTACK_AUTH_TOKEN: ${{ secrets.LOCALSTACK_AUTH_TOKEN }}
 
-      - name: Deploy S3 Buckets & Lambda
+           - name: Deploy S3 Buckets & Lambda
         env:
           AWS_ACCESS_KEY_ID: test
           AWS_SECRET_ACCESS_KEY: test
@@ -46,7 +46,16 @@ jobs:
             --handler lambda_function.handler \
             --zip-file fileb://function.zip
 
-          # 3. Connect S3 upload event to Lambda
+          # 3. Wait for Lambda to become Active & grant S3 invoke permission
+          aws lambda wait function-active-v2 --function-name text-processor
+          aws lambda add-permission \
+            --function-name text-processor \
+            --statement-id s3-trigger \
+            --action lambda:InvokeFunction \
+            --principal https://amazonaws.com \
+            --source-arn arn:aws:s3:::input-bucket
+
+          # 4. Connect S3 upload event to Lambda
           aws s3api put-bucket-notification-configuration \
             --bucket input-bucket \
             --notification-configuration '{
