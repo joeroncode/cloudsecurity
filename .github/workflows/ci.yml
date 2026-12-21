@@ -1,4 +1,4 @@
-name: LocalStack CI Test
+name: LocalStack S3 + Lambda CI
 
 on:
   push:
@@ -7,26 +7,54 @@ on:
     branches: [ main ]
 
 jobs:
-  test-aws-stack:
+  test-s3-lambda:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Install LocalStack CLI
-        run: npm install -g @localstack/lstk
+      - name: Set up Python & dependencies
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install boto3 pytest
 
-      - name: Start LocalStack
-        run: lstk start
+      - name: Install & Start LocalStack
+        run: |
+          npm install -g @localstack/lstk
+          lstk start
         env:
           LOCALSTACK_AUTH_TOKEN: ${{ secrets.LOCALSTACK_AUTH_TOKEN }}
 
-      - name: Test S3 Connection
+      - name: Deploy S3 Buckets & Lambda
         env:
           AWS_ACCESS_KEY_ID: test
           AWS_SECRET_ACCESS_KEY: test
           AWS_DEFAULT_REGION: us-east-1
           AWS_ENDPOINT_URL: http://localhost:4566
         run: |
-          aws s3 mb s3://my-first-ci-bucket
-          aws s3 ls
+          # 1. Create input and output S3 buckets
+          aws s3 mb s3://input-bucket
+          aws s3 mb s3://output-bucket
+
+          # 2. Package and deploy Lambda function
+          zip function.zip lambda_function.py
+          aws lambda create-function \
+            --function-name text-processor \
+            --runtime python3.11 \
+            --role arn:aws:iam::000000000000:role/lambda-role \
+            --handler lambda_function.handler \
+            --zip-file fileb://function.zip
+
+          # 3. Connect S3 upload event to Lambda
+          aws s3api put-bucket-notification-configuration \
+            --bucket input-bucket \
+            --notification-configuration '{
+              "LambdaFunctionConfigurations": [{
+                "LambdaFunctionArn": "arn:aws:lambda:us-east-1:000000000000:function:text-processor",
+                "Events": ["s3:ObjectCreated:*"]
+              }]
+            }'
+
+      - name: Run Integration Test
+        run: pytest -v
